@@ -1,6 +1,8 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <climits>
+#include <new>
 #include <vector>
 
 int Kraken_Decompress(const uint8_t *src, size_t src_len, uint8_t *dst,
@@ -14,15 +16,45 @@ static PyObject* ooz_decompress(PyObject* self, PyObject* args) {
     if (!PyArg_ParseTuple(args, "y#n", &src_data, &src_len, &dst_len)) {
         return nullptr;
     }
-    std::vector<uint8_t> dst((size_t)dst_len + 64); // 64 bytes of trailing space for decompressor to clobber
-    int rc = Kraken_Decompress(reinterpret_cast<uint8_t const *>(src_data),
-                                static_cast<size_t>(src_len), dst.data(),
-                                dst_len);
-    if (rc != dst_len) {
-        PyErr_SetString(PyExc_RuntimeError, "Could not decompress requested amount");
+    // The decoder accumulates its output offset in a signed int.
+    if (dst_len < 0 || dst_len > INT_MAX) {
+        PyErr_SetString(PyExc_ValueError, "Invalid decompressed size");
         return nullptr;
     }
-    return PyBytes_FromStringAndSize(reinterpret_cast<char const*>(dst.data()), dst_len);
+    if (dst_len && src_len < 2) {
+        PyErr_SetString(PyExc_RuntimeError, "Missing block header");
+        return nullptr;
+    }
+    try {
+        // args owns bytes for the entire call. Snapshot other buffer exporters.
+        const auto *src = reinterpret_cast<const uint8_t *>(src_data);
+        std::vector<uint8_t> copy;
+        if (!PyBytes_Check(PyTuple_GetItem(args, 0))) {
+            copy.assign(src, src + src_len);
+            src = copy.data();
+        }
+        // Kraken may write 64 bytes past the logical end of the output.
+        std::vector<uint8_t> dst(static_cast<size_t>(dst_len) + 64);
+        int rc;
+        Py_BEGIN_ALLOW_THREADS
+        try {
+            rc = Kraken_Decompress(src, src_len, dst.data(), dst_len);
+        } catch (...) {
+            Py_BLOCK_THREADS
+            throw;
+        }
+        Py_END_ALLOW_THREADS
+        if (rc != dst_len) {
+            PyErr_SetString(PyExc_RuntimeError, "Could not decompress requested amount");
+            return nullptr;
+        }
+        return PyBytes_FromStringAndSize(reinterpret_cast<const char *>(dst.data()), dst_len);
+    } catch (const std::bad_alloc &) {
+        return PyErr_NoMemory();
+    } catch (...) {
+        PyErr_SetString(PyExc_RuntimeError, "Native decompression failed");
+        return nullptr;
+    }
 }
 
 static PyMethodDef OozMethods[] = {
@@ -32,15 +64,23 @@ static PyMethodDef OozMethods[] = {
 
 static char const* ooz_doc = "Bindings for ooz.";
 
+static PyModuleDef_Slot slots[] = {
+#ifdef Py_GIL_DISABLED
+    {Py_mod_gil, Py_MOD_GIL_NOT_USED},
+#endif
+    {0, nullptr},
+};
+
 static struct PyModuleDef oozmodule = {
     PyModuleDef_HEAD_INIT,
     "ooz",
     ooz_doc,
-    -1,
+    0,
     OozMethods,
+    slots,
 };
 
 PyMODINIT_FUNC
 PyInit_ooz(void) {
-    return PyModule_Create(&oozmodule);
+    return PyModuleDef_Init(&oozmodule);
 }
