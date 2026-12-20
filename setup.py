@@ -1,6 +1,16 @@
 import os
+import sysconfig
 from setuptools import setup, Extension
 from wheel.bdist_wheel import bdist_wheel
+
+free_threaded = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+macros = [("OOZ_BUILD_DLL", 1)]
+if free_threaded:
+    # Windows headers do not define this automatically.
+    if os.name == "nt":
+        macros.append(("Py_GIL_DISABLED", 1))
+else:
+    macros.append(("Py_LIMITED_API", 0x03080000))
 
 ooz_sources = [
     os.path.join('ooz/dep/ooz/', x) for x in [
@@ -14,12 +24,9 @@ ext_modules = [
     Extension(
         name='ooz',
         sources=['ooz/ooz_bindings.cpp'] + ooz_sources,
-        define_macros=[
-            ('OOZ_BUILD_DLL', 1),
-            ('Py_LIMITED_API', 0x03080000),
-        ],
+        define_macros=macros,
         include_dirs=['ooz/dep/ooz/simde'],
-        py_limited_api=True,
+        py_limited_api=not free_threaded,
     ),
 ]
 
@@ -27,7 +34,7 @@ class bdist_wheel_abi3(bdist_wheel):
     def get_tag(self):
         python, abi, plat = super().get_tag()
 
-        if python.startswith("cp"):
+        if not free_threaded and python.startswith("cp"):
             # on CPython, our wheels are abi3 and compatible back to 3.8
             return "cp38", "abi3", plat
 
