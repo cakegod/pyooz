@@ -64,7 +64,12 @@ static PyMethodDef OozMethods[] = {
 
 static char const* ooz_doc = "Bindings for ooz.";
 
+static int ooz_exec(PyObject *module) {
+    return PyModule_AddIntConstant(module, "RELEASES_GIL", 1);
+}
+
 static PyModuleDef_Slot slots[] = {
+    {Py_mod_exec, reinterpret_cast<void *>(ooz_exec)},
 #ifdef Py_GIL_DISABLED
     {Py_mod_gil, Py_MOD_GIL_NOT_USED},
 #endif

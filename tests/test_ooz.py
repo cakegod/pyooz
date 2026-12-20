@@ -12,6 +12,7 @@ def block(value):
 
 class DecoderTests(unittest.TestCase):
     def test_import_preserves_free_threading(self):
+        self.assertEqual(ooz.RELEASES_GIL, 1)
         if sysconfig.get_config_var('Py_GIL_DISABLED'):
             self.assertFalse(sys._is_gil_enabled())
 
